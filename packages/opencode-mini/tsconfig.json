@@ -1,0 +1,14 @@
+{
+  "$schema": "https://json.schemastore.org/tsconfig",
+  "extends": "@tsconfig/bun/tsconfig.json",
+  "compilerOptions": {
+    "lib": ["ESNext", "DOM", "DOM.Iterable"],
+    "noUncheckedIndexedAccess": false,
+    "paths": {
+      "opencode/*": ["../opencode/src/*"],
+      "@/*": ["../opencode/src/*"],
+      "@tui/*": ["../opencode/src/cli/cmd/tui/*"]
+    }
+  },
+  "include": ["src", "examples"]
+}
