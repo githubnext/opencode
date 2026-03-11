@@ -5,74 +5,84 @@
  */
 import { create, tool, Session } from "../src/index"
 
-// 1. Create an instance pointed at your project directory
-const mini = create({ directory: process.cwd() })
+// ---------------------------------------------------------------------------
+// Create an instance with copilot enabled
+// ---------------------------------------------------------------------------
 
-// 2. Bootstrap opencode (loads plugins, DB, tools, etc.)
+const mini = create({ directory: process.cwd(), copilot: {} })
 await mini.init()
 
-// 3. Create a session
-const session = await mini.session.create({ title: "My first session" })
-console.log("Created session:", session.id)
+// ---------------------------------------------------------------------------
+// Multi-tenant copilot: each user brings their own GitHub OAuth token
+// ---------------------------------------------------------------------------
 
-// 4. Send a message and get the assistant response
-const response = await mini.prompt({
-  sessionID: session.id,
-  parts: [{ type: "text", text: "What files are in the current directory?" }],
+mini.credentials.set("user-alice", {
+  providerID: "copilot",
+  token: "gho_alice-github-oauth-token",
 })
-console.log("Assistant responded with", response.parts.length, "parts")
 
-// 5. Retrieve conversation history
+mini.credentials.set("user-bob", {
+  providerID: "copilot",
+  token: "gho_bob-github-oauth-token",
+})
+
+const session = await mini.session.create({ title: "Shared session" })
+
+// Alice sends a message routed through copilot with her token
+await mini.prompt({
+  sessionID: session.id,
+  parts: [{ type: "text", text: "Hello from Alice" }],
+  userId: "user-alice",
+  model: { providerID: "copilot", modelID: "claude-sonnet-4-20250514" },
+})
+
+// Bob continues the same conversation with his own token
+await mini.prompt({
+  sessionID: session.id,
+  parts: [{ type: "text", text: "Hello from Bob" }],
+  userId: "user-bob",
+  model: { providerID: "copilot", modelID: "gpt-4o" },
+})
+
+// Retrieve conversation history
 const messages = await mini.session.messages(session.id)
 for (const msg of messages) {
   console.log(`[${msg.info.role}]`, msg.parts.length, "parts")
 }
 
-// 6. List all sessions
-const all = await mini.session.list()
-console.log("Total sessions:", all.length)
-
-// 7. Restore a session by ID
-const restored = await mini.session.get(session.id)
-console.log("Restored session:", restored.title)
+// Remove credentials when a user logs out
+mini.credentials.remove("user-alice")
 
 // ---------------------------------------------------------------------------
-// Multi-tenant: per-user API credentials
+// API-key providers work too (Anthropic, OpenAI, etc.)
 // ---------------------------------------------------------------------------
 
-// Register credentials for different users
-mini.credentials.set("user-alice", {
+mini.credentials.set("user-carol", {
   providerID: "anthropic",
-  apiKey: "sk-ant-alice-key",
-})
-mini.credentials.set("user-bob", {
-  providerID: "openai",
-  apiKey: "sk-bob-key",
+  token: "sk-ant-carol-key",
 })
 
-// Each prompt specifies which user's credentials to use.
-// Credentials are scoped to the prompt lifetime only — different users
-// can take turns in the same session, each using their own API key.
-const shared = await mini.session.create({ title: "Shared session" })
-
-// Alice sends a message (uses her Anthropic key)
 await mini.prompt({
-  sessionID: shared.id,
-  parts: [{ type: "text", text: "Hello from Alice" }],
-  userId: "user-alice",
+  sessionID: session.id,
+  parts: [{ type: "text", text: "Hello from Carol" }],
+  userId: "user-carol",
   model: { providerID: "anthropic", modelID: "claude-sonnet-4-20250514" },
 })
 
-// Bob continues the same conversation (uses his OpenAI key)
-await mini.prompt({
-  sessionID: shared.id,
-  parts: [{ type: "text", text: "Hello from Bob" }],
-  userId: "user-bob",
-  model: { providerID: "openai", modelID: "gpt-4o" },
-})
+// ---------------------------------------------------------------------------
+// Custom copilot model list
+// ---------------------------------------------------------------------------
 
-// Remove credentials when a user logs out
-mini.credentials.remove("user-alice")
+const custom = create({
+  directory: process.cwd(),
+  copilot: {
+    provider: "my-copilot",
+    models: {
+      "claude-sonnet-4-20250514": { name: "Claude Sonnet 4", limit: { context: 200000, output: 16384 } },
+      "gpt-4o": { name: "GPT-4o", limit: { context: 128000, output: 16384 } },
+    },
+  },
+})
 
 // ---------------------------------------------------------------------------
 // Custom tools
@@ -90,35 +100,32 @@ await mini.tools.register(
 )
 
 // ---------------------------------------------------------------------------
-// Event subscription
+// Events
 // ---------------------------------------------------------------------------
 
-// Subscribe to all events (raw bus)
 const unsub = await mini.subscribeAll((event) => {
   console.log("Event:", event.type)
 })
 
-// Subscribe to specific events
 await mini.subscribe(Session.Event.Created, (event) => {
   console.log("Session created:", event.properties.info.id)
 })
 
-// Unsubscribe when done
 unsub()
 
 // ---------------------------------------------------------------------------
-// Cancel an in-progress prompt
+// Cancel
 // ---------------------------------------------------------------------------
 
 const long = await mini.session.create({ title: "Cancellable" })
 
-// Start a prompt in the background
 const pending = mini.prompt({
   sessionID: long.id,
   parts: [{ type: "text", text: "Write a very long essay about the history of computing" }],
+  userId: "user-bob",
+  model: { providerID: "copilot", modelID: "gpt-4o" },
 })
 
-// Cancel it after 2 seconds
 setTimeout(() => mini.cancel(long.id), 2000)
 await pending.catch(() => console.log("Prompt cancelled"))
 

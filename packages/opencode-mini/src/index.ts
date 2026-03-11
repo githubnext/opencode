@@ -5,18 +5,28 @@ import { Bus } from "opencode/bus"
 import { Instance } from "opencode/project/instance"
 import { InstanceBootstrap } from "opencode/project/bootstrap"
 import { Plugin } from "opencode/plugin"
+import { Config } from "opencode/config/config"
 import type { MessageV2 } from "opencode/session/message-v2"
 import type { BusEvent } from "opencode/bus/bus-event"
+import { Log } from "opencode/util/log"
+import { copilotFetch, TOKEN_HEADER, BASE_URL, models as copilotModels } from "./copilot"
 
 type Credentials = {
   providerID: string
-  apiKey: string
+  token: string
 }
 
-export function create(opts: { directory: string }) {
+type CopilotConfig = {
+  provider?: string
+  models?: Record<string, Record<string, any>>
+}
+
+export function create(opts: { directory: string; copilot?: CopilotConfig; logLevel?: Log.Level }) {
   const dir = opts.directory
   const creds = new Map<string, Credentials>()
   const sessions = new Map<string, string>()
+  const copilot = opts.copilot
+  const copilotID = copilot?.provider ?? "copilot"
   let ready = false
 
   function wrap<T>(fn: () => T) {
@@ -29,7 +39,26 @@ export function create(opts: { directory: string }) {
 
   async function init() {
     if (ready) return
+    await Log.init({ print: true, level: opts.logLevel ?? "ERROR" })
     await wrap(async () => {
+      // Register copilot provider via config mutation before Provider.state() runs
+      if (copilot !== undefined) {
+        const config = await Config.get()
+        const fetched = await copilotModels()
+        const merged = { ...fetched, ...(copilot.models ?? {}) }
+        config.provider = config.provider ?? {}
+        config.provider[copilotID] = {
+          name: "Copilot",
+          npm: "@ai-sdk/github-copilot",
+          models: merged,
+          options: {
+            apiKey: "",
+            baseURL: BASE_URL,
+            fetch: copilotFetch,
+          },
+        }
+      }
+
       const hooks = await Plugin.list()
       hooks.push({
         "chat.headers": async (input, output) => {
@@ -38,7 +67,11 @@ export function create(opts: { directory: string }) {
           const cred = creds.get(uid)
           if (!cred) return
           if (cred.providerID !== input.model.providerID) return
-          output.headers["Authorization"] = "Bearer " + cred.apiKey
+          if (cred.providerID === copilotID) {
+            output.headers[TOKEN_HEADER] = cred.token
+          } else {
+            output.headers["Authorization"] = "Bearer " + cred.token
+          }
         },
       })
     })
